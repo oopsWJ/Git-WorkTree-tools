@@ -1,0 +1,6 @@
+/dist/
+/.idea/
+*.exe
+/cover.out
+__pycache__/
+*.py[cod]

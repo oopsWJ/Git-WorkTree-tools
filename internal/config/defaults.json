@@ -1,0 +1,17 @@
+{
+  "defaultBaseBranch": "master",
+  "branchPrefix": "feature/",
+  "projects": {},
+  "syncDirs": [".claude", ".codex", ".agents"],
+  "syncFiles": ["AGENTS.md", "CLAUDE.md"],
+  "localDirs": ["docs"],
+  "hookArgs": {
+    "on-delete": {
+      "backup-files.ps1": {
+        "Source": "${worktreePath}/docs",
+        "Target": "${mainRepoPath}/docs/local",
+        "FlattenDirectories": ["local"]
+      }
+    }
+  }
+}
