@@ -1,6 +1,7 @@
 {
   "defaultBaseBranch": "master",
   "branchPrefix": "feature/",
+  "protectedWorktrees": ["dev", "test", "uat"],
   "projects": {},
   "syncDirs": [".claude", ".codex", ".agents"],
   "syncFiles": ["AGENTS.md", "CLAUDE.md"],

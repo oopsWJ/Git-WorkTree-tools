@@ -81,3 +81,44 @@ func TestSaveSelectionPreservesUnknownSettings(t *testing.T) {
 		t.Fatal(cfg, err)
 	}
 }
+
+func TestProtectionDefaultsAndOverrides(t *testing.T) {
+	home := t.TempDir()
+	path := filepath.Join(home, "config.json")
+	load := func(root string) config.Config {
+		t.Helper()
+		cfg, err := config.Load(home, root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return cfg
+	}
+	write := func(data string) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(data), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	defaults := load("repo")
+	for _, branch := range []string{"dev", "TEST", "uat"} {
+		if !defaults.Protected("custom", branch, "") {
+			t.Fatal(branch)
+		}
+	}
+	if defaults.Protected("dev-tools", "feature/dev", "") {
+		t.Fatal("误保护普通分支")
+	}
+	target := filepath.Join(home, "other")
+	quoted, _ := json.Marshal(filepath.ToSlash(target))
+	write(`{"protectedWorktrees":["staging",` + string(quoted) + `],"projects":{"repo":{"protectedWorktrees":[]}}}`)
+	global, local := load("else"), load("repo")
+	if !global.Protected("staging", "feature/x", "") || !global.Protected("custom", "x", target) || local.Protected("staging", "dev", target) {
+		t.Fatal(global, local)
+	}
+	for _, invalid := range []string{`null`, `[null]`, `["  dev"]`, `"dev"`} {
+		write(`{"protectedWorktrees":` + invalid + `}`)
+		if _, err := config.Load(home, "repo"); err == nil {
+			t.Fatal(invalid)
+		}
+	}
+}

@@ -41,47 +41,75 @@ func (r Repo) fetch(ctx context.Context, remote, refspec string) error {
 	return err
 }
 
-// 仅刷新 master 配置的上游。远程跟踪引用允许回退，本地 master 永远只允许快进。
-func (r Repo) UpdateMaster(ctx context.Context) (Update, error) {
-	var u Update
+type Upstream struct {
+	Remote   string `json:"remote"`
+	Ref      string `json:"ref"`
+	Tracking string `json:"tracking"`
+}
+
+func (r Repo) upstream(ctx context.Context, branch string) (Upstream, error) {
+	var u Upstream
+	local := "refs/heads/" + branch
 	format := "--format=%(refname)%09%(upstream:remotename)%09%(upstream:remoteref)%09%(upstream)"
-	raw, err := git(ctx, r.Root, "for-each-ref", format, master)
+	raw, err := git(ctx, r.Root, "for-each-ref", format, local)
 	if err != nil {
 		return u, err
 	}
 	parts := strings.Split(raw, "\t")
-	if len(parts) != 4 || parts[0] != master {
-		return u, errors.New("本地 master 分支不存在")
+	if len(parts) != 4 || parts[0] != local {
+		return u, fmt.Errorf("本地 %s 分支不存在", branch)
 	}
 	remote, ref, tracking := parts[1], parts[2], parts[3]
 	if remote == "" || ref == "" || tracking == "" {
-		return u, errors.New("本地 master 未配置可识别的上游，请先设置跟踪分支")
+		return u, fmt.Errorf("本地 %s 未配置可识别的上游，请先设置跟踪分支", branch)
 	}
-	u.Upstream = tracking
-	if remote != "." {
-		if !strings.HasPrefix(tracking, "refs/remotes/") {
-			return u, fmt.Errorf("拒绝覆盖非远程跟踪引用 %s", tracking)
+	if remote != "." && !strings.HasPrefix(tracking, "refs/remotes/") {
+		return u, fmt.Errorf("拒绝覆盖非远程跟踪引用 %s", tracking)
+	}
+	return Upstream{Remote: remote, Ref: ref, Tracking: tracking}, nil
+}
+
+// 只允许远程跟踪引用回退，本地分支始终只快进。
+func (r Repo) fetchTip(ctx context.Context, branch string, upstream Upstream) (string, error) {
+	if upstream.Remote != "." {
+		if err := r.fetch(ctx, upstream.Remote, "+"+upstream.Ref+":"+upstream.Tracking); err != nil {
+			return "", fmt.Errorf("获取 %s 上游失败: %w", branch, err)
 		}
-		if err := r.fetch(ctx, remote, "+"+ref+":"+tracking); err != nil {
-			return u, fmt.Errorf("获取 master 上游失败: %w", err)
-		}
 	}
-	tip, err := git(ctx, r.Root, "rev-parse", "--verify", tracking+"^{commit}")
+	return git(ctx, r.Root, "rev-parse", "--verify", upstream.Tracking+"^{commit}")
+}
+
+func (r Repo) compare(ctx context.Context, local, tip string) (int, int, error) {
+	counts, err := git(ctx, r.Root, "rev-list", "--left-right", "--count", local+"..."+tip)
 	if err != nil {
-		return u, err
-	}
-	counts, err := git(ctx, r.Root, "rev-list", "--left-right", "--count", master+"..."+tip)
-	if err != nil {
-		return u, err
+		return 0, 0, err
 	}
 	fields := strings.Fields(counts)
 	if len(fields) != 2 {
-		return u, errors.New("无法比较本地 master 与上游")
+		return 0, 0, errors.New("无法比较本地分支与上游")
 	}
 	ahead, e1 := strconv.Atoi(fields[0])
 	behind, e2 := strconv.Atoi(fields[1])
 	if e1 != nil || e2 != nil {
-		return u, errors.New("Git 返回了无效提交数")
+		return 0, 0, errors.New("Git 返回了无效提交数")
+	}
+	return ahead, behind, nil
+}
+
+func (r Repo) UpdateMaster(ctx context.Context) (Update, error) {
+	var u Update
+	upstream, err := r.upstream(ctx, "master")
+	if err != nil {
+		return u, err
+	}
+	u.Upstream = upstream.Tracking
+	tip, err := r.fetchTip(ctx, "master", upstream)
+	if err != nil {
+		return u, err
+	}
+	ahead, behind, err := r.compare(ctx, master, tip)
+	if err != nil {
+		return u, err
 	}
 	u.Ahead = ahead
 	switch {
@@ -136,17 +164,8 @@ func (r Repo) advanceMaster(ctx context.Context, tip string) error {
 		// 由 Git 拒绝非快进或在检查后被检出的引用，避免直接改动工作目录。
 		return r.fetch(ctx, ".", tip+":"+master)
 	}
-	changes, err := target.Changes(ctx)
-	if err != nil {
+	if err := r.checkClean(ctx, *target); err != nil {
 		return err
 	}
-	if changes.Dirty() {
-		return fmt.Errorf("master 工作区有未提交改动 %s", target.Path)
-	}
-	ref, err := git(ctx, target.Path, "symbolic-ref", "--quiet", "HEAD")
-	if err != nil || ref != master {
-		return errors.New("工作区已不再检出 master")
-	}
-	_, err = git(ctx, target.Path, "-c", "branch.master.mergeOptions=", "merge", "--ff-only", "--no-autostash", "--no-overwrite-ignore", "--", tip)
-	return err
+	return mergeCommit(ctx, *target, tip, "")
 }

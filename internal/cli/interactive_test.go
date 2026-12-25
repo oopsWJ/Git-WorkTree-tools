@@ -160,3 +160,128 @@ func TestMissingDefaultBranchSuggestsMain(t *testing.T) {
 		t.Fatal(out)
 	}
 }
+
+func TestTerminalRerunAndBranchConfirmation(t *testing.T) {
+	f, dev, remote := environment(t)
+	source := f.tree("order")
+	tip := advance(t, source, "local")
+	t.Chdir(source)
+	repo, rows, err := gitrepo.Discover(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := gwt.Service{Home: f.home, Repo: repo}
+	var model tea.Model
+	send := func(msg tea.Msg) tea.Cmd {
+		var cmd tea.Cmd
+		model, cmd = model.Update(msg)
+		return cmd
+	}
+	key := func(k rune) tea.Cmd { return send(tea.KeyPressMsg{Code: k}) }
+	view := func() string { return ansi.Strip(model.View().Content) }
+	see := func(items ...string) {
+		t.Helper()
+		for _, item := range items {
+			if !strings.Contains(view(), item) {
+				t.Fatalf("没有展示 %q\n%s", item, view())
+			}
+		}
+	}
+	for _, action := range []string{"path", "delete"} {
+		model = tui.New(t.Context(), svc, rows, tui.Entry{Action: action})
+		for _, k := range []rune{'m', 'U', 'u', 'c'} {
+			if key(k) != nil || strings.Contains(view(), "选择合并目标") || strings.Contains(view(), "确认更新") {
+				t.Fatal(view())
+			}
+		}
+	}
+	model = tui.New(t.Context(), svc, rows, tui.Entry{})
+	see("删除预检", "更新所选", "刷新本地状态", "帮助")
+	key('?')
+	see("不访问远端", "确认后运行删除 Hook", "推送目标")
+	key(tea.KeyEscape)
+	key('c')
+	see("已选 0", "sync-config.ps1", "init-codegraph.ps1")
+	key(tea.KeyEnter)
+	see("至少一个")
+	key('a')
+	see("已选 2")
+	key('x')
+	key(tea.KeySpace)
+	key(tea.KeyEnter)
+	see("global/sync-config.ps1", "不修改项目设置")
+	if strings.Contains(view(), "init-codegraph") {
+		t.Fatal(view())
+	}
+	key(tea.KeyEscape)
+	see("已选 1")
+	key(tea.KeyEnter)
+	if send(tea.KeyPressMsg{Code: 'y', IsRepeat: true}) != nil {
+		t.Fatal("长按误执行")
+	}
+	runHook := key('y')
+	if runHook == nil {
+		t.Fatal(view())
+	}
+	send(runHook())
+	see("成功执行", "sync-config.ps1")
+	if _, err := os.Stat(filepath.Join(f.home, "config.json")); !os.IsNotExist(err) {
+		t.Fatal("补跑写入了配置", err)
+	}
+	key(tea.KeyEscape)
+	key('U')
+	see("固定获取 master", "不删除、不推送")
+	key(tea.KeyEnter)
+	key('m')
+	see("选择合并目标", "来源 feature/order")
+	key('/')
+	send(tea.PasteMsg{Content: "dev"})
+	key(tea.KeyEnter)
+	preview := key(tea.KeyEnter)
+	if preview == nil || key('y') != nil {
+		t.Fatal("检查完成前不能执行")
+	}
+	send(preview())
+	see("feature/order → dev", "central/dev", "确认合并并推送")
+	if key(tea.KeyEnter) != nil || git(t, remote, "rev-parse", "dev") == tip {
+		t.Fatal("回车应取消")
+	}
+	key('m')
+	key('/')
+	send(tea.PasteMsg{Content: "dev"})
+	key(tea.KeyEnter)
+	send(key(tea.KeyEnter)())
+	merge := key('y')
+	if merge == nil {
+		t.Fatal(view())
+	}
+	reload := send(merge())
+	see("已将 feature/order 合入 dev")
+	if git(t, remote, "rev-parse", "dev") != tip || git(t, dev, "rev-parse", "HEAD") != tip {
+		t.Fatal("合并目标错误")
+	}
+	send(reload())
+	key(tea.KeyEscape)
+	key('/')
+	send(tea.PasteMsg{Content: "dev"})
+	key(tea.KeyEnter)
+	see("[保护]")
+	stale := key('u')
+	key(tea.KeyEscape)
+	send(stale())
+	if strings.Contains(view(), "确认更新") {
+		t.Fatal("取消预检后不应打开确认页")
+	}
+	send(key('u')())
+	see("更新所选工作区", "dev", "不推送")
+	key(tea.KeyEscape)
+	check := key('d')
+	if check == nil {
+		t.Fatal(view())
+	}
+	send(check())
+	see("禁止删除", "protectedWorktrees")
+	if key('y') != nil {
+		t.Fatal("误删保护分支")
+	}
+}

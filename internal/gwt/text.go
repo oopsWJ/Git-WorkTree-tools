@@ -32,9 +32,10 @@ func (i Inspection) Text() string {
 		IndexText(i.Index),
 	}
 	if i.Blocked != "" {
-		lines = append(lines, "禁止删除  "+i.Blocked)
+		return strings.Join(append(lines, "禁止删除  "+i.Blocked), "\n")
 	}
 	if !i.Tree.Main {
+		lines = append(lines, "只读预检，未执行 Hook。实际删除时先运行删除 Hook，再强制移除目录。")
 		if i.DeleteBranch {
 			lines = append(lines, "将删除本地分支  "+i.Tree.Branch)
 		} else if i.Tree.Branch != "" {
@@ -59,7 +60,11 @@ func (op Operation) Text(action string) string {
 	msg := "已创建"
 	switch {
 	case action == "hook":
-		msg = "已执行 Hook"
+		msg = "未成功执行任何 Hook"
+		if len(op.Executed) > 0 {
+			msg = "已执行 Hook"
+			lines = append(lines, "成功执行  "+strings.Join(op.Executed, " → "))
+		}
 	case op.Removed:
 		msg = "已移除工作区"
 	case op.Reused:

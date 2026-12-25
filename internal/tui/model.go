@@ -26,7 +26,11 @@ const (
 	newName
 	chooseBase
 	preview
+	chooseHooks
 	confirmHook
+	chooseTarget
+	checkingSync
+	confirmSync
 	confirmUpdate
 	hooksMenu
 	message
@@ -56,6 +60,9 @@ type Model struct {
 	branches             []string
 	branchAt             int
 	settings             editor
+	rerun                rerunPicker
+	syncPlan             gitrepo.SyncPlan
+	syncRequest          int
 	afterSave            string
 	entry                Entry
 	result               string
@@ -243,6 +250,17 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 		}
 		return m, schedule()
+	case syncChecked:
+		if m.mode != checkingSync || m.syncRequest != v.request {
+			return m, nil
+		}
+		if v.err != nil {
+			m.show("无法执行分支操作", v.err.Error())
+			return m, nil
+		}
+		m.syncPlan = v.plan
+		m.body = v.plan.Text()
+		m.mode = confirmSync
 	case inspected:
 		if m.mode != preview || m.candidate.Path != v.result.Tree.Path {
 			return m, nil
@@ -312,7 +330,7 @@ func (m *Model) appendText(s string) {
 		m.selected = 0
 	case newName:
 		m.name += cleanText(s)
-	case chooseBase:
+	case chooseBase, chooseTarget:
 		if m.typingBranch {
 			m.branchQuery += cleanText(s)
 			m.branchAt = 0
@@ -358,14 +376,22 @@ func (m *Model) key(k tea.KeyPressMsg) tea.Cmd {
 		case filter:
 			m.query = m.previousQuery
 			m.selected = 0
-		case chooseBase:
+		case chooseBase, chooseTarget:
 			if m.typingBranch || m.branchQuery != "" {
 				m.branchQuery = ""
 				m.typingBranch = false
 				m.branchAt = 0
 				return nil
 			}
+			if m.mode == chooseTarget {
+				m.back()
+				return nil
+			}
 			m.mode = newName
+			return nil
+		case confirmHook:
+			m.mode = chooseHooks
+			m.scroll = 0
 			return nil
 		case browse:
 			m.query = ""
@@ -400,7 +426,7 @@ func (m *Model) key(k tea.KeyPressMsg) tea.Cmd {
 		default:
 			m.appendText(k.Text)
 		}
-	case chooseBase:
+	case chooseBase, chooseTarget:
 		if m.typingBranch {
 			switch key {
 			case "enter":
@@ -425,6 +451,14 @@ func (m *Model) key(k tea.KeyPressMsg) tea.Cmd {
 			return nil
 		}
 		if key == "enter" {
+			if m.mode == chooseTarget {
+				target, err := gitrepo.CheckedOut(m.rows, visible[m.branchAt])
+				if err != nil {
+					m.show("无法选择目标", err.Error())
+					return nil
+				}
+				return m.prepareSync(target, m.candidate.Branch)
+			}
 			r, err := m.svc.Runner()
 			if err != nil {
 				m.show("无法加载配置", err.Error())
@@ -439,7 +473,9 @@ func (m *Model) key(k tea.KeyPressMsg) tea.Cmd {
 		m.branchAt = move(m.branchAt, len(visible), key, m.pageHeight())
 	case hooksMenu:
 		return m.editKey(key)
-	case message, preview:
+	case chooseHooks:
+		m.rerunKey(key)
+	case message, preview, checkingSync:
 		if key == "q" {
 			m.back()
 			return nil
@@ -459,13 +495,15 @@ func (m *Model) key(k tea.KeyPressMsg) tea.Cmd {
 			return nil
 		}
 		m.scroll = move(m.scroll, max(1, len(m.detailLines())-m.pageHeight()+1), key, m.pageHeight())
-	case confirmUpdate, confirmHook:
+	case confirmUpdate, confirmHook, confirmSync:
 		if key == "y" && !k.IsRepeat {
 			return m.confirm()
 		}
 		if key == "n" || key == "q" || key == "enter" {
 			m.back()
+			return nil
 		}
+		m.scroll = move(m.scroll, max(1, len(m.detailLines())-m.pageHeight()+1), key, m.pageHeight())
 	case browse:
 		return m.browseKey(key)
 	}
@@ -508,12 +546,12 @@ func (m *Model) browseKey(key string) tea.Cmd {
 		case "?":
 			m.show("路径选择", "↑ ↓ / j k   选择工作区\n/   搜索名称或分支\ni   查看详情\nEnter   输出路径并退出\nEsc / q   取消")
 			return nil
-		case "n", "h", "c", "d", "u":
+		case "n", "h", "c", "d", "u", "U", "m":
 			m.note = "路径选择器只供浏览，按 Enter 确认"
 			return nil
 		}
 	}
-	if m.entry.Action == "delete" && (key == "n" || key == "h" || key == "c" || key == "u") {
+	if m.entry.Action == "delete" && (key == "n" || key == "h" || key == "c" || key == "u" || key == "U" || key == "m") {
 		return nil
 	}
 	if key == "enter" && m.entry.Action == "delete" {
@@ -523,21 +561,12 @@ func (m *Model) browseKey(key string) tea.Cmd {
 	case "q":
 		return tea.Quit
 	case "?":
-		m.show("快捷键", `↑ ↓ / j k   选择工作区
-/           输入筛选词，Esc 清除
-Enter / i   查看路径、分支、提交和索引状态
-n           新建或复用工作区
-d           删除预检，b 切换保留分支，y 确认
-h           编辑项目的全局 Hook 清单
-c           补跑创建 Hook
-l           查看 CodeGraph 日志末尾
-u           快进 master 并检查已合入分支
-r           刷新，活动索引每两秒刷新
-q           退出`)
+		m.show("快捷键", help)
 	case "/":
 		m.previousQuery = m.query
 		m.mode = filter
 	case "r":
+		m.note = "刷新本地列表、变更和索引状态，不拉取代码"
 		return m.reload()
 	case "n":
 		m.name = ""
@@ -545,13 +574,24 @@ q           退出`)
 	case "h":
 		m.edit(false)
 	case "u":
+		if w.Path != "" {
+			return m.prepareSync(w, "")
+		}
+	case "m":
+		m.chooseMerge(w)
+	case "U":
+		m.show("更新 master", "固定获取 master 的上游，与选中行无关。\n仅快进本地 master，已检出时也会更新该目录的文件。\n列出本地 master 已包含的工作区，不删除、不推送。")
 		m.mode = confirmUpdate
 	case "enter", "i":
 		if w.Path == "" {
 			return nil
 		}
 		s := m.info[w.Path]
-		m.show("工作区详情", w.Path+"\n"+branchName(w)+"  "+w.Head+"\n"+changeText(s)+"  ·  本地 master "+mergedText(s)+"\n"+s.Problem+"\n"+gwt.IndexText(s.Index))
+		protection := ""
+		if s.Protected {
+			protection = "受保护，禁止删除\n"
+		}
+		m.show("工作区详情", w.Path+"\n"+branchName(w)+"  "+w.Head+"\n"+protection+changeText(s)+"  ·  本地 master "+mergedText(s)+"\n"+s.Problem+"\n"+gwt.IndexText(s.Index))
 	case "l":
 		if w.Path == "" {
 			return nil
@@ -569,11 +609,12 @@ q           退出`)
 		}
 		m.candidate = w
 		if key == "c" {
-			m.mode = confirmHook
+			m.pickHooks()
 			return nil
 		}
 		m.mode = preview
-		m.body = "正在检查分支、文件和后台任务…"
+		m.plan = gwt.Inspection{}
+		m.body = "只读检查分支、文件和后台任务，不执行删除 Hook，不删除任何内容…"
 		m.ready = false
 		svc, ctx := m.svc, m.ctx
 		return func() tea.Msg { p, err := svc.Inspect(ctx, w); return inspected{p, err} }
@@ -637,7 +678,19 @@ func (m *Model) confirm() tea.Cmd {
 	svc, ctx, w := m.svc, m.ctx, m.candidate
 	if m.mode == confirmHook {
 		m.busy = "正在补跑创建 Hook"
-		return func() tea.Msg { op, err := svc.Hook(ctx, w, config.Create); return finish(op, err, "hook") }
+		ids := m.rerun.ids()
+		return func() tea.Msg { op, err := svc.Hook(ctx, w, config.Create, ids...); return finish(op, err, "hook") }
+	}
+	if m.mode == confirmSync {
+		plan := m.syncPlan
+		m.busy = "正在更新 " + plan.Target.Branch
+		if plan.Source != nil {
+			m.busy = "正在更新、合并并推送 " + plan.Target.Branch
+		}
+		return func() tea.Msg {
+			result, err := svc.Sync(ctx, plan)
+			return completed{title: "分支操作完成", text: result.Summary(), err: err}
+		}
 	}
 	m.busy = "正在检查 master 上游"
 	return func() tea.Msg {

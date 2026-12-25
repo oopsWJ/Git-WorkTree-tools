@@ -17,6 +17,22 @@ type Service struct {
 	Home string
 }
 
+func (s Service) Sync(ctx context.Context, plan gitrepo.SyncPlan) (gitrepo.SyncResult, error) {
+	done, err := jobs.For(s.Home, plan.Target.Path).Enter(true)
+	if err != nil {
+		return gitrepo.SyncResult{}, err
+	}
+	defer done()
+	if plan.Source != nil && plan.Source.Path != "" {
+		release, err := jobs.For(s.Home, plan.Source.Path).Enter(false)
+		if err != nil {
+			return gitrepo.SyncResult{}, err
+		}
+		defer release()
+	}
+	return s.Repo.Sync(ctx, plan)
+}
+
 func (s Service) Runner() (hooks.Runner, error) {
 	cfg, err := config.Load(s.Home, s.Repo.Root)
 	if err != nil {
@@ -55,16 +71,18 @@ func (s Service) Create(ctx context.Context, name, base string) (Operation, erro
 	return op, nil
 }
 
-func (s Service) Hook(ctx context.Context, w gitrepo.Worktree, stage string) (Operation, error) {
+func (s Service) Hook(ctx context.Context, w gitrepo.Worktree, stage string, only ...string) (Operation, error) {
 	r, err := s.Runner()
 	if err != nil {
 		return Operation{}, err
 	}
-	result, err := s.runHooks(ctx, r, w, stage)
+	result, err := s.runHooks(ctx, r, w, stage, only...)
 	return Operation{Tree: w, Result: result}, err
 }
 
-func (s Service) runHooks(ctx context.Context, r hooks.Runner, w gitrepo.Worktree, stage string) (hooks.Result, error) {
+const protectedReason = "工作区在 protectedWorktrees 保护名单中，禁止删除和运行删除 Hook"
+
+func (s Service) runHooks(ctx context.Context, r hooks.Runner, w gitrepo.Worktree, stage string, only ...string) (hooks.Result, error) {
 	done, err := jobs.For(s.Home, w.Path).Enter(stage == config.Delete)
 	if err != nil {
 		return hooks.Result{}, err
@@ -73,7 +91,10 @@ func (s Service) runHooks(ctx context.Context, r hooks.Runner, w gitrepo.Worktre
 	if err := s.Repo.Check(ctx, w); err != nil {
 		return hooks.Result{}, err
 	}
-	return r.Run(ctx, w, stage)
+	if stage == config.Delete && r.Config.Protected(w.Name, w.Branch, w.Path) {
+		return hooks.Result{}, errors.New(protectedReason)
+	}
+	return r.Run(ctx, w, stage, only...)
 }
 
 type Inspection struct {
@@ -96,7 +117,8 @@ func (s Service) Inspect(ctx context.Context, w gitrepo.Worktree) (Inspection, e
 	if err != nil {
 		return p, err
 	}
-	if !w.Main && !w.Bare {
+	protected := r.Config.Protected(w.Name, w.Branch, w.Path)
+	if !w.Main && !w.Bare && !protected {
 		p.Preview, err = r.PreviewDelete(w)
 		if err != nil {
 			return p, err
@@ -105,6 +127,9 @@ func (s Service) Inspect(ctx context.Context, w gitrepo.Worktree) (Inspection, e
 	switch {
 	case w.Main || w.Bare:
 		p.Blocked = "主工作区受保护"
+	case protected:
+		p.Blocked = protectedReason
+		p.DeleteBranch = false
 	case w.Prunable:
 		p.Blocked = "登记已失效"
 	case w.Current:
@@ -174,6 +199,9 @@ func (s Service) remove(ctx context.Context, w gitrepo.Worktree, keepBranch bool
 		return op, err
 	}
 	var plan *hooks.Preview
+	if r.Config.Protected(w.Name, w.Branch, w.Path) {
+		return op, errors.New(protectedReason)
+	}
 	if inspection != nil {
 		changes, err := w.DeletionChanges(ctx)
 		if err != nil {
@@ -190,6 +218,14 @@ func (s Service) remove(ctx context.Context, w gitrepo.Worktree, keepBranch bool
 	}
 	if err := op.Verify(ctx); err != nil {
 		return op, err
+	}
+	// 归档和外部脚本可能耗时较长，删除前再次读取保护名单。
+	cfg, err := config.Load(s.Home, s.Repo.Root)
+	if err != nil {
+		return op, err
+	}
+	if cfg.Protected(w.Name, w.Branch, w.Path) {
+		return op, errors.New(protectedReason)
 	}
 	op.BranchDeleted, err = s.Repo.Remove(ctx, w, keepBranch)
 	op.Removed = err == nil

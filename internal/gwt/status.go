@@ -9,20 +9,23 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/oopsWJ/Git-WorkTree-tools/internal/config"
 	"github.com/oopsWJ/Git-WorkTree-tools/internal/gitrepo"
 	"github.com/oopsWJ/Git-WorkTree-tools/internal/jobs"
 )
 
 type Status struct {
-	Tree     gitrepo.Worktree `json:"worktree"`
-	Changes  gitrepo.Changes  `json:"changes"`
-	Index    jobs.State       `json:"codegraph"`
-	Included *bool            `json:"inMaster"`
-	Problem  string           `json:"error,omitempty"`
+	Protected bool             `json:"protected,omitempty"`
+	Tree      gitrepo.Worktree `json:"worktree"`
+	Changes   gitrepo.Changes  `json:"changes"`
+	Index     jobs.State       `json:"codegraph"`
+	Included  *bool            `json:"inMaster"`
+	Problem   string           `json:"error,omitempty"`
 }
 
 // 一次读取已合入的分支，限制并行 git status 数量，避免大仓库同时抢占磁盘。
 func (s Service) Statuses(ctx context.Context, rows []gitrepo.Worktree) []Status {
+	cfg, configErr := config.Load(s.Home, s.Repo.Root)
 	included, err := s.Repo.Included(ctx, "master")
 	if err != nil {
 		included = nil
@@ -38,7 +41,10 @@ func (s Service) Statuses(ctx context.Context, rows []gitrepo.Worktree) []Status
 		workers.Go(func() {
 			for i := range queue {
 				w := rows[i]
-				st := Status{Tree: w}
+				st := Status{Tree: w, Protected: w.Main || cfg.Protected(w.Name, w.Branch, w.Path)}
+				if configErr != nil {
+					st.Problem = configErr.Error()
+				}
 				if included != nil && w.Branch != "" {
 					b := included[w.Branch]
 					st.Included = &b

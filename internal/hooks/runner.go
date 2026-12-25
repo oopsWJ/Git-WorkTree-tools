@@ -47,15 +47,15 @@ func (r Runner) variables(tree gitrepo.Worktree, stage string) map[string]any {
 	}
 }
 
-func (r Runner) Run(ctx context.Context, tree gitrepo.Worktree, stage string) (Result, error) {
-	return r.run(ctx, tree, stage, nil)
+func (r Runner) Run(ctx context.Context, tree gitrepo.Worktree, stage string, only ...string) (Result, error) {
+	return r.run(ctx, tree, stage, nil, only)
 }
 
 func (r Runner) BeforeDelete(ctx context.Context, tree gitrepo.Worktree, confirmed *Preview) (Result, error) {
-	return r.run(ctx, tree, config.Delete, confirmed)
+	return r.run(ctx, tree, config.Delete, confirmed, nil)
 }
 
-func (r Runner) run(ctx context.Context, tree gitrepo.Worktree, stage string, confirmed *Preview) (Result, error) {
+func (r Runner) run(ctx context.Context, tree gitrepo.Worktree, stage string, confirmed *Preview, only []string) (Result, error) {
 	res := Result{Executed: []string{}}
 	if stage != config.Create && stage != config.Delete {
 		return res, fmt.Errorf("不支持的 hook 阶段 %q", stage)
@@ -65,6 +65,15 @@ func (r Runner) run(ctx context.Context, tree gitrepo.Worktree, stage string, co
 		return res, err
 	}
 	res.Warnings = append(res.Warnings, missing...)
+	if only != nil {
+		if stage != config.Create {
+			return res, fmt.Errorf("只有补跑创建 Hook 支持选择脚本")
+		}
+		scripts, err = selectScripts(scripts, only)
+		if err != nil {
+			return res, err
+		}
+	}
 	if confirmed != nil {
 		digest, err := r.fingerprint(scripts)
 		if err != nil {
@@ -101,6 +110,37 @@ func (r Runner) run(ctx context.Context, tree gitrepo.Worktree, stage string, co
 		}
 	}
 	return res, nil
+}
+
+func (s Script) ID() string {
+	if s.Project {
+		return "project/" + s.Name
+	}
+	return "global/" + s.Name
+}
+
+// 先完整校验本次选择，再按原计划顺序执行。项目与全局可有同名文件。
+func selectScripts(scripts []Script, only []string) ([]Script, error) {
+	if len(only) == 0 {
+		return nil, fmt.Errorf("请至少选择一个创建 Hook")
+	}
+	wanted := make(map[string]bool)
+	for _, name := range only {
+		var id string
+		for _, s := range scripts {
+			if strings.EqualFold(name, s.Name) || strings.EqualFold(name, s.ID()) {
+				if id != "" {
+					return nil, fmt.Errorf("存在同名 Hook %s，请用 global/ 或 project/ 指定来源", name)
+				}
+				id = s.ID()
+			}
+		}
+		if id == "" {
+			return nil, fmt.Errorf("创建 Hook 未启用或不存在 %q，请重新检查清单", name)
+		}
+		wanted[id] = true
+	}
+	return slices.DeleteFunc(scripts, func(s Script) bool { return !wanted[s.ID()] }), nil
 }
 
 // 预检和实际执行使用同一份选取规则。缺失已选脚本时不能把该阶段误报为成功。

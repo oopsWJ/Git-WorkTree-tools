@@ -107,6 +107,8 @@ func Run(ctx context.Context, args []string, in io.Reader, out, diag io.Writer) 
 			return json.NewEncoder(out).Encode(stages)
 		}
 		return nil
+	case "update", "merge":
+		return syncBranch(ctx, service, rows, action, args[1:], jsonMode, out)
 	case "update-master":
 		if len(args) != 1 {
 			return fmt.Errorf("用法 gwt update-master")
@@ -169,7 +171,11 @@ func Run(ctx context.Context, args []string, in io.Reader, out, diag io.Writer) 
 				return json.NewEncoder(out).Encode(all)
 			}
 			for _, s := range all {
-				fmt.Fprintf(out, "%s  %s  暂存 %d 修改 %d 未跟踪 %d  CodeGraph %s  %s\n", s.Tree.Name, s.Tree.Branch, s.Changes.Staged, s.Changes.Modified, s.Changes.Untracked, s.Index.Status, s.Problem)
+				label := ""
+				if s.Protected {
+					label = " [禁止删除]"
+				}
+				fmt.Fprintf(out, "%s  %s%s  暂存 %d 修改 %d 未跟踪 %d  CodeGraph %s  %s\n", s.Tree.Name, s.Tree.Branch, label, s.Changes.Staged, s.Changes.Modified, s.Changes.Untracked, s.Index.Status, s.Problem)
 			}
 			return nil
 		}
@@ -223,7 +229,7 @@ func Run(ctx context.Context, args []string, in io.Reader, out, diag io.Writer) 
 				fmt.Fprintln(out, inspection.Text())
 				return nil
 			case action == "hook":
-				op, err = service.Hook(ctx, w, p.stage)
+				op, err = service.Hook(ctx, w, p.stage, p.only...)
 			case action == "delete":
 				op, err = service.Delete(ctx, w, p.keep)
 			}
@@ -249,13 +255,18 @@ const helpText = `gwt · 管理 Git 工作区
   gwt create [name] [-b <base>]    创建或复用工作区
   gwt delete [name] [--dry-run] [--keep-branch]   删除工作区和分支，预检仅展示计划
   gwt hook [name] [-s on-create|on-delete]   执行 hook，on-delete 会实际备份、解绑
+  gwt hook [name] --only <脚本名>   仅补跑选中的创建 Hook，可重复 --only，不改设置
   gwt hooks                        查看和编辑当前项目的全局 Hook 清单
   gwt hooks run [name] [-s <stage>]          同 gwt hook
   gwt status [name]                查询变更、合入情况、索引和删除计划
-  gwt update-master                快进本地 master 并列出已包含的工作区
+  gwt update [工作区] [--dry-run]    获取上游，仅快进指定或当前工作区，不推送
+  gwt merge <来源分支> <目标分支> [--dry-run]   更新目标、合入本地来源并推送目标到同名远程分支
+  gwt update-master                仅快进本地 master 并列出已包含的工作区，不推送
   gwt codegraph status [name]      查询后台任务与日志
   gwt ls [--json]        列出工作区
   gwt branches [--json]  列出本地分支
 用户配置为 ~/.gwt/config.json。设置 GWT_HOME 后，读取该目录下的 config.json。
-默认基础分支为 master，使用 main 的项目可以指定 -b main。
+默认基础分支为 master，使用 main 的项目可以指定 -b main。protectedWorktrees 默认保护 dev、test、uat。
+update / merge 带 --dry-run 只读本地计划，不访问远端。不带此参数直接执行，遇到冲突停止，请手动处理。
+界面中 d 先看删除计划，y 才删除。u 更新所选，U 更新 master，m 合并推送，r 仅读取本地状态，? 查看帮助。
 非交互查询和带名称的操作支持 --json。带名称的 delete 会强制删除，未备份的改动会丢失。`

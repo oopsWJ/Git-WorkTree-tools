@@ -66,13 +66,32 @@ func (calls *Calls) UnmarshalJSON(data []byte) error {
 }
 
 type arguments map[string]map[string]Calls
+
+type protections []string
+
+func (p *protections) UnmarshalJSON(data []byte) error {
+	var entries []string
+	if err := json.Unmarshal(data, &entries); err != nil || entries == nil {
+		return errors.New("protectedWorktrees 必须是名称、分支或绝对路径的数组")
+	}
+	for _, entry := range entries {
+		if entry == "" || entry != strings.TrimSpace(entry) {
+			return fmt.Errorf("无效的 protectedWorktrees 条目 %q", entry)
+		}
+	}
+	*p = entries
+	return nil
+}
+
 type project struct {
-	LocalDirs []string   `json:"localDirs"`
-	OnCreate  *Selection `json:"on-create"`
-	OnDelete  Selection  `json:"on-delete"`
-	Args      arguments  `json:"hookArgs"`
+	Protected protections `json:"protectedWorktrees"`
+	LocalDirs []string    `json:"localDirs"`
+	OnCreate  *Selection  `json:"on-create"`
+	OnDelete  Selection   `json:"on-delete"`
+	Args      arguments   `json:"hookArgs"`
 }
 type file struct {
+	Protected protections        `json:"protectedWorktrees"`
 	Base      string             `json:"defaultBaseBranch"`
 	Prefix    string             `json:"branchPrefix"`
 	SyncDirs  []string           `json:"syncDirs"`
@@ -83,11 +102,23 @@ type file struct {
 }
 
 type Config struct {
+	ProtectedWorktrees             []string
 	Base, Prefix                   string
 	LocalDirs, SyncDirs, SyncFiles []string
 	Selection                      map[string]Selection
 	Arguments                      arguments
 	FirstCreate                    bool
+}
+
+// 按完整名称匹配，避免把 feature/dev-tools 这样的普通需求分支当成 dev。
+func (c Config) Protected(name, branch, path string) bool {
+	for _, entry := range c.ProtectedWorktrees {
+		if strings.EqualFold(entry, name) || strings.EqualFold(entry, branch) ||
+			(filepath.IsAbs(entry) && projectKey(entry) == projectKey(path)) {
+			return true
+		}
+	}
+	return false
 }
 
 func (c Config) Enabled(stage, name string) bool {
@@ -194,6 +225,10 @@ func Load(home, root string) (Config, error) {
 	}
 	if p.LocalDirs != nil {
 		src.LocalDirs = p.LocalDirs
+	}
+	cfg.ProtectedWorktrees = src.Protected
+	if p.Protected != nil {
+		cfg.ProtectedWorktrees = p.Protected
 	}
 	cfg.Base, cfg.Prefix = src.Base, src.Prefix
 	cfg.LocalDirs = src.LocalDirs

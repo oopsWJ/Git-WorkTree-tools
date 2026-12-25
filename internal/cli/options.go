@@ -8,6 +8,7 @@ import (
 )
 
 type options struct {
+	only              []string
 	name, base, stage string
 	dry, keep         bool
 }
@@ -21,13 +22,15 @@ func parseOptions(action string, args []string) (options, error) {
 			p.dry = true
 		case action == "delete" && a == "--keep-branch":
 			p.keep = true
-		case action == "create" && (a == "-b" || a == "--base"), action == "hook" && (a == "-s" || a == "--stage"):
+		case action == "create" && (a == "-b" || a == "--base"), action == "hook" && (a == "-s" || a == "--stage" || a == "--only"):
 			if i+1 >= len(args) || args[i+1] == "" || strings.HasPrefix(args[i+1], "-") {
 				return p, fmt.Errorf("%s 缺少参数", a)
 			}
 			i++
 			if action == "create" {
 				p.base = args[i]
+			} else if a == "--only" {
+				p.only = append(p.only, args[i])
 			} else {
 				p.stage = args[i]
 			}
@@ -49,6 +52,9 @@ func parseOptions(action string, args []string) (options, error) {
 	case "create", config.Create:
 		p.stage = config.Create
 	case "delete", config.Delete:
+		if p.only != nil {
+			return p, fmt.Errorf("--only 仅适用于 on-create")
+		}
 		p.stage = config.Delete
 	default:
 		return p, fmt.Errorf("不支持的 hook 阶段 %s", p.stage)

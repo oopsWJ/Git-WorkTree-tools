@@ -97,13 +97,13 @@ func (j Job) Probe() error {
 	return nil
 }
 
-// 删除必须先占住生命周期锁和 worker 锁，检查排队窗口，再执行备份和解绑。
-func (j Job) Enter(deleting bool) (func(), error) {
+// 删除、更新和合并需要同时占住生命周期锁和 worker 锁，避免索引读取变更中的目录。
+func (j Job) Enter(exclusive bool) (func(), error) {
 	life, err := platform.Lock(filepath.Join(j.Dir, "lifecycle.lock"), 0)
 	if err != nil {
 		return nil, fmt.Errorf("无法独占工作区操作 %s: %w", j.Root, err)
 	}
-	if !deleting {
+	if !exclusive {
 		return func() { life.Close() }, nil
 	}
 	worker, err := j.LockWorker()
@@ -120,7 +120,7 @@ func (j Job) Enter(deleting bool) (func(), error) {
 		}
 		life.Close()
 		if errors.Is(err, platform.ErrBusy) {
-			return nil, fmt.Errorf("CodeGraph 后台任务仍在执行，已取消删除。检查 gwt codegraph status 或 %s", j.Dir)
+			return nil, fmt.Errorf("CodeGraph 后台任务仍在执行，已取消操作。检查 gwt codegraph status 或 %s", j.Dir)
 		}
 		return nil, err
 	}

@@ -66,8 +66,11 @@ gwt delete order-import --dry-run
 | `gwt status [name]` | 汇总变更和索引。指定附加工作区时还会展示删除预检 |
 | `gwt delete [name] [--dry-run] [--keep-branch]` | 不带参数时进入选择和预检。带名称时遵循下方的删除规则 |
 | `gwt hook [name] [-s on-create\|on-delete]` | 运行指定阶段，默认 `on-create`。在附加工作区内可省略名称 |
+| `gwt hook [name] --only <脚本名>` | 只补跑本次指定的创建 Hook，可重复传入 `--only` |
 | `gwt hooks run [name] [-s <stage>]` | 等价于 `gwt hook`，也兼容 `run-hook` 和 `run-hooks` |
 | `gwt hooks` | 编辑当前项目启用的全局 Hook。管道中或传入 `--json` 时只列出脚本 |
+| `gwt update [工作区] [--dry-run]` | 获取指定工作区的上游，仅快进，不推送。省略工作区时更新当前目录所属工作区 |
+| `gwt merge <来源分支> <目标分支> [--dry-run]` | 先更新目标，再合入本地来源，最后推送目标。省略 `--dry-run` 会直接执行 |
 | `gwt update-master` | 获取本地 `master` 的配置上游并仅允许快进，列出提交已包含的附加工作区 |
 | `gwt codegraph status [name]` | 查询任务状态和日志位置。在附加工作区内可省略名称 |
 
@@ -94,12 +97,44 @@ if ($LASTEXITCODE -eq 0 -and $target) {
 | `/`、Enter、Esc | 过滤工作区或基础分支，应用筛选，取消或清除筛选 |
 | Enter、`i` | 查看路径、分支、提交、变更和索引状态 |
 | `n` | 输入名称，选择基础分支。首次创建时选择全局 Hook |
-| `d`、`b`、`y` | 打开删除预检，切换是否保留分支，确认删除。Enter 不确认删除 |
+| `d` | 只读查看所选工作区的删除计划、风险和阻塞原因。按 `b` 切换是否保留本地分支。只有按 `y` 才执行删除，Esc 取消 |
 | `h` | 编辑 Hook。Tab 切换阶段，空格切换单项，`a` 全选，`x` 清空，Enter 保存 |
-| `c`、`l`、`u` | 补跑创建 Hook、查看索引日志末尾、快进 master |
-| `r`、`?`、`q` | 刷新、查看帮助、退出。浏览时有活跃索引任务会自动刷新 |
+| `c` | 在所选附加工作区勾选要补跑的创建 Hook。默认全不选，空格切换，`a` 全选，`x` 清空。Enter 看计划，`y` 执行，Esc 返回勾选 |
+| `u` | 查看所选工作区的分支和上游，`y` 确认更新。仅在本地落后时更新代码，不推送 |
+| `U`（Shift + u） | 旧版小写 `u` 的功能。固定更新本地 `master`，列出已包含的工作区，不清理、不推送 |
+| `m` | 以所选工作区为来源，选择目标分支，Enter 看计划，`y` 确认更新、合并和推送 |
+| `r` | 重新读取本地工作区列表、文件变更、master 包含情况和索引状态，不获取远端代码。索引运行时列表自动刷新 |
+| `l`、`?`、`q` | 查看所选工作区的索引日志末尾、查看按键说明、退出 |
 
 列表中的 `*` 表示当前目录所属工作区，`+`、`~` 和 `?` 分别是已暂存、已修改和未跟踪条目数。列表把未跟踪目录合并计数，预检会展开文件。合入状态只看本地 `master` 是否包含分支的最新提交。squash、rebase 或 cherry-pick 后提交 ID 变化时，结果可能显示未包含。缺少 `master` 时合入状态未知，`update-master` 不会改动其他分支。
+
+### 只补跑部分创建 Hook
+
+例如刚补了主仓库的工具配置，希望只同步配置文件。在列表按 `c`，勾选 `sync-config.ps1`，按 Enter 核对工作区和脚本，再按 `y`。不会同时启动 CodeGraph，也不会改变 `h` 保存的清单。
+
+```powershell
+gwt hook order-import --only sync-config.ps1
+gwt hook order-import --only global/sync-config.ps1 --only project/prepare.ps1
+```
+
+只在当前启用的创建脚本中选择，沿用原来的执行顺序和参数。全局和项目脚本同名时必须用 `global/`、`project/` 区分。任一指定脚本不存在或未启用时整次取消。完整创建、复用和未传 `--only` 的补跑仍执行全部已启用脚本。删除 Hook 不支持部分执行。
+
+### 更新工作区和合并到环境分支
+
+假设 `feature/order-import` 是需求分支，`dev` 已在另一个工作区检出并跟踪 `origin/dev`。进入任一工作区即可操作，无需手动切换目录。先用下面两条命令核对目标路径、分支、提交和上游。预览只检查本地状态，不访问远端，无法预知最新提交、合并冲突或远端权限。
+
+```powershell
+gwt update dev --dry-run
+gwt merge feature/order-import dev --dry-run
+```
+
+只需要同步代码时运行 `gwt update dev`。可用工作区名、完整分支名或 Git 登记的绝对路径，重名时用路径。GWT 只获取该分支配置的上游。本地落后时快进，即把分支和目录更新至上游提交，不生成合并提交。本地领先时保留提交，双方都有新提交时停止。没有上游时先手动核对跟踪分支。
+
+**运行 `gwt merge feature/order-import dev` 会直接合并并推送**，已经包含更新步骤。命令行使用完整本地分支名，目标必须在本仓库唯一的工作区检出、跟踪同名远程分支且只有一个推送地址。来源可以是未检出的本地分支。合入的是本地来源提交，不自动拉取或推送来源分支。
+
+1. 检查双方工作区。已暂存、已修改、未跟踪的文件或未完成的 Git 操作都会阻止执行。获取目标上游后，若目标分叉或有未推送提交，停止并交由手动处理。
+2. 更新目标，在目标目录执行普通合并。能快进时快进，必要时生成合并提交。已包含来源时无需推送。冲突时保留目标目录里的冲突和已完成的更新，不推送。进入提示的目录用 `git status` 查看，解决冲突并暂存后执行 `git merge --continue`，核对后手动推送。要取消本次合并可用 `git merge --abort`。
+3. 复核分支、提交和本地改动，仅向目标上游推送已核对的提交，不强推。推送失败时保留本地结果，请检查远端状态后手动处理。GWT 不会自动暂存、清空改动或回退已完成的步骤。
 
 ## 删除和归档
 
@@ -112,6 +147,7 @@ if ($LASTEXITCODE -eq 0 -and $target) {
 - 旧版共享的 `docs` 根链接会跳过归档，清理时只解绑。源内部链接、目标链接、复制校验失败或删除 Hook 报错都会中止删除。已完成的复制和自定义脚本副作用不会自动撤销。
 - **Windows 目录链接保护**。Git for Windows 强制删除工作区时可能沿 Junction 删除链接目标中的文件。Go 版会在所有删除 Hook 完成后检查整个工作区，包括被忽略的目录。残留目录链接或检查失败都会阻止调用 Git。请确认链接归属，恢复 `cleanup.ps1` 和对应目录配置，或自行确认并解绑。请勿直接递归删除链接目录。
 - 主工作区、当前工作区、Git 锁定或正在运行 GWT 索引任务的工作区受保护。若目录内还有本仓库登记的其他工作区，需先移出内层工作区。请单独检查嵌入的其他仓库和忽略目录。
+- 默认保护 `dev`、`test`、`uat`，列表标注 `[保护]`。命中 `protectedWorktrees` 时，GWT 禁止删除目录、保留分支删除以及单独执行删除 Hook。保护不影响更新和作为合并目标，直接使用 Git 不受这份配置限制。
 - `gwt hook <name> -s on-delete` 会**实际归档并解绑**，保留工作区和分支。直接调用 `git worktree remove` 会绕过 GWT Hook。
 
 ## 配置与扩展
@@ -122,11 +158,13 @@ if ($LASTEXITCODE -eq 0 -and $target) {
 {
   "defaultBaseBranch": "master",
   "branchPrefix": "feature/",
+  "protectedWorktrees": ["dev", "test", "uat"],
   "syncDirs": [".claude", ".codex", ".agents"],
   "syncFiles": ["AGENTS.md", "CLAUDE.md"],
   "localDirs": ["docs"],
   "projects": {
     "D:/src/store": {
+      "protectedWorktrees": ["dev", "test", "uat", "release/stable", "D:/work/qa"],
       "on-create": ["sync-config.ps1"],
       "on-delete": ["backup-files.ps1", "cleanup.ps1"],
       "hookArgs": {
@@ -149,12 +187,14 @@ if ($LASTEXITCODE -eq 0 -and $target) {
 }
 ```
 
-项目键为主仓库绝对路径。上例只对 `D:/src/store` 关闭自动索引并额外归档草稿。全局 `branchPrefix` 设为 `""` 时直接以工作区名称创建分支。项目可以覆盖 `localDirs`、两个阶段的启用清单以及 `hookArgs`。
+项目键为主仓库绝对路径。上例只对 `D:/src/store` 关闭自动索引、额外归档草稿并扩展保护名单。全局 `branchPrefix` 设为 `""` 时直接以工作区名称创建分支。项目可以覆盖 `localDirs`、两个阶段的启用清单以及 `hookArgs`。
+
+`protectedWorktrees` 中的每项匹配完整工作区目录名、完整本地分支名（均忽略大小写）或绝对路径，不做子串匹配。项目名单整体替换全局名单，省略时继承，`[]` 关闭该项目的名单保护。即使目录叫 `integration`，只要检出 `dev` 也会受到默认保护。
 
 - `sync-config.ps1` 由 Go 创建缺少的目录链接和文件副本，不覆盖已有内容。`localDirs` 中的一级目录和 `.codegraph` 不作为共享目录。修改 Junction 内文件会同时影响主仓库。
 - `init-codegraph.ps1` 在其他创建 Hook 之后调度后台任务。`backup-files.ps1` 和 `cleanup.ps1` 负责备份和解绑。沿用这些脚本名便于复用旧清单，四个内置处理器可以脱离旧安装运行。
 - 全局脚本在 `~/.gwt/hooks/<阶段>/`。原装旧脚本按内容识别，避免重复执行，手工定制的同名脚本交给 PowerShell。清单为 `"all"` 时包含将来新增的脚本，文件名数组只启用列出的脚本，`[]` 关闭该阶段全部全局脚本。
-- **仅对可信仓库执行创建、删除和补跑命令。** 主仓库 `.gwt/hooks/<阶段>/` 的项目脚本始终执行，不受全局清单控制。先运行全局脚本，再运行项目脚本，各目录按文件名排序，创建阶段名为 `init-codegraph.ps1` 的脚本统一最后运行。创建 Hook 失败会告警，删除 Hook 失败会阻止删除。
+- **仅对可信仓库执行创建、删除和补跑命令。** 主仓库 `.gwt/hooks/<阶段>/` 的项目脚本默认执行，不受全局清单控制。按 `c` 或使用 `--only` 时只执行选中的脚本。先运行全局脚本，再运行项目脚本，各目录按文件名排序，创建阶段名为 `init-codegraph.ps1` 的脚本统一最后运行。创建 Hook 失败会告警，删除 Hook 失败会阻止删除。
 - `hookArgs` 可在全局和项目中设置。对象执行一次，对象数组按顺序执行多次，同阶段同名脚本的项目配置整组替换默认参数。备份的 `Source` 为文件或目录，`Target` 为目录，相对路径从调用者所在目录解析。目标不能与源或待删除工作区重叠。
 
 自定义脚本使用 Windows PowerShell 5.1，含中文时请保存为 UTF-8 BOM。下面的例子放在项目的 `.gwt/hooks/on-create/show-path.ps1`，可以从 `hookArgs.on-create` 传入 `"show-path.ps1": { "Label": "订单" }`。
