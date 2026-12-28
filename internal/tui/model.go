@@ -62,6 +62,7 @@ type Model struct {
 	settings             editor
 	rerun                rerunPicker
 	syncPlan             gitrepo.SyncPlan
+	syncKind             string
 	syncRequest          int
 	afterSave            string
 	entry                Entry
@@ -457,7 +458,7 @@ func (m *Model) key(k tea.KeyPressMsg) tea.Cmd {
 					m.show("无法选择目标", err.Error())
 					return nil
 				}
-				return m.prepareSync(target, m.candidate.Branch)
+				return m.prepareSync(target, m.candidate.Branch, m.syncKind)
 			}
 			r, err := m.svc.Runner()
 			if err != nil {
@@ -546,12 +547,12 @@ func (m *Model) browseKey(key string) tea.Cmd {
 		case "?":
 			m.show("路径选择", "↑ ↓ / j k   选择工作区\n/   搜索名称或分支\ni   查看详情\nEnter   输出路径并退出\nEsc / q   取消")
 			return nil
-		case "n", "h", "c", "d", "u", "U", "m":
+		case "n", "h", "c", "d", "u", "U", "m", "M", "p":
 			m.note = "路径选择器只供浏览，按 Enter 确认"
 			return nil
 		}
 	}
-	if m.entry.Action == "delete" && (key == "n" || key == "h" || key == "c" || key == "u" || key == "U" || key == "m") {
+	if m.entry.Action == "delete" && (key == "n" || key == "h" || key == "c" || key == "u" || key == "U" || key == "m" || key == "M" || key == "p") {
 		return nil
 	}
 	if key == "enter" && m.entry.Action == "delete" {
@@ -575,10 +576,16 @@ func (m *Model) browseKey(key string) tea.Cmd {
 		m.edit(false)
 	case "u":
 		if w.Path != "" {
-			return m.prepareSync(w, "")
+			return m.prepareSync(w, "", gitrepo.UpdateOnly)
 		}
 	case "m":
-		m.chooseMerge(w)
+		m.chooseMerge(w, gitrepo.MergeOnly)
+	case "M":
+		m.chooseMerge(w, gitrepo.MergePush)
+	case "p":
+		if w.Path != "" {
+			return m.prepareSync(w, "", gitrepo.PushOnly)
+		}
 	case "U":
 		m.show("更新 master", "固定获取 master 的上游，与选中行无关。\n仅快进本地 master，已检出时也会更新该目录的文件。\n列出本地 master 已包含的工作区，不删除、不推送。")
 		m.mode = confirmUpdate
@@ -685,7 +692,15 @@ func (m *Model) confirm() tea.Cmd {
 		plan := m.syncPlan
 		m.busy = "正在更新 " + plan.Target.Branch
 		if plan.Source != nil {
-			m.busy = "正在更新、合并并推送 " + plan.Target.Branch
+			source := plan.Source.Branch
+			if plan.Kind == gitrepo.MergePush {
+				m.busy = "正在更新、合并并推送 " + plan.Target.Branch
+			} else {
+				m.busy = "正在将 " + source + " 合并到 " + plan.Target.Branch
+			}
+		}
+		if plan.Kind == gitrepo.PushOnly {
+			m.busy = "正在推送 " + plan.Target.Branch
 		}
 		return func() tea.Msg {
 			result, err := svc.Sync(ctx, plan)

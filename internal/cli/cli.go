@@ -107,7 +107,7 @@ func Run(ctx context.Context, args []string, in io.Reader, out, diag io.Writer) 
 			return json.NewEncoder(out).Encode(stages)
 		}
 		return nil
-	case "update", "merge":
+	case "update", "merge", "push":
 		return syncBranch(ctx, service, rows, action, args[1:], jsonMode, out)
 	case "update-master":
 		if len(args) != 1 {
@@ -260,7 +260,8 @@ const helpText = `gwt · 管理 Git 工作区
   gwt hooks run [name] [-s <stage>]          同 gwt hook
   gwt status [name]                查询变更、合入情况、索引和删除计划
   gwt update [工作区] [--dry-run]    获取上游，仅快进指定或当前工作区，不推送
-  gwt merge <来源分支> <目标分支> [--dry-run]   更新目标、合入本地来源并推送目标到同名远程分支
+  gwt merge <来源分支> <目标分支> [--dry-run] [--no-push]   将来源分支合并到目标分支：更新目标 → 在目标合入来源 → 推送目标
+  gwt push [工作区|分支] [--dry-run]   仅推送该分支已核对的提交；本地落后或分叉时停止，不强推
   gwt update-master                仅快进本地 master 并列出已包含的工作区，不推送
   gwt codegraph status [name]      查询后台任务与日志
   gwt ls [--json]        列出工作区
@@ -268,5 +269,7 @@ const helpText = `gwt · 管理 Git 工作区
 用户配置为 ~/.gwt/config.json。设置 GWT_HOME 后，读取该目录下的 config.json。
 默认基础分支为 master，使用 main 的项目可以指定 -b main。protectedWorktrees 默认保护 dev、test、uat。
 update / merge 带 --dry-run 只读本地计划，不访问远端。不带此参数直接执行，遇到冲突停止，请手动处理。
-界面中 d 先看删除计划，y 才删除。u 更新所选，U 更新 master，m 合并推送，r 仅读取本地状态，? 查看帮助。
+merge 方向同 IDEA 的"将 'X' 合并到 'Y'"：例 gwt merge feature/order dev 是把 feature/order 合并到 dev 并推送 dev，feature/order 不变。加 --no-push 只合并不推送。
+工作区有未提交改动不再一律拦截：与合并不冲突时放行并保留；已暂存内容或冲突文件由 Git 拒绝，保留现场。
+界面中 d 先看删除计划，y 才删除。u 更新所选，U 更新 master，m 只合并，M 合并并推送，p 仅推送，r 仅读取本地状态，? 查看帮助。
 非交互查询和带名称的操作支持 --json。带名称的 delete 会强制删除，未备份的改动会丢失。`

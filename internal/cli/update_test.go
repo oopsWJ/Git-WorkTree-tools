@@ -38,7 +38,7 @@ func TestUpdateMasterAgainstCustomUpstream(t *testing.T) {
 			t.Fatal(msg, out, err)
 		}
 	}
-	fail("未提交")
+	fail("快进 master 失败")
 	exclude := filepath.Join(f.root, "exclude")
 	write(t, exclude, "merged.txt\n")
 	git(t, client, "config", "core.excludesFile", exclude)

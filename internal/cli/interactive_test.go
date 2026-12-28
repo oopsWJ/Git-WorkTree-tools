@@ -189,8 +189,8 @@ func TestTerminalRerunAndBranchConfirmation(t *testing.T) {
 	}
 	for _, action := range []string{"path", "delete"} {
 		model = tui.New(t.Context(), svc, rows, tui.Entry{Action: action})
-		for _, k := range []rune{'m', 'U', 'u', 'c'} {
-			if key(k) != nil || strings.Contains(view(), "选择合并目标") || strings.Contains(view(), "确认更新") {
+		for _, k := range []rune{'m', 'M', 'p', 'U', 'u', 'c'} {
+			if key(k) != nil || strings.Contains(view(), "合并到…") || strings.Contains(view(), "确认更新") {
 				t.Fatal(view())
 			}
 		}
@@ -198,7 +198,7 @@ func TestTerminalRerunAndBranchConfirmation(t *testing.T) {
 	model = tui.New(t.Context(), svc, rows, tui.Entry{})
 	see("删除预检", "更新所选", "刷新本地状态", "帮助")
 	key('?')
-	see("不访问远端", "确认后运行删除 Hook", "推送目标")
+	see("不访问远端", "确认后运行删除 Hook", "只合并", "合并并推送", "仅推送所选分支")
 	key(tea.KeyEscape)
 	key('c')
 	see("已选 0", "sync-config.ps1", "init-codegraph.ps1")
@@ -232,8 +232,8 @@ func TestTerminalRerunAndBranchConfirmation(t *testing.T) {
 	key('U')
 	see("固定获取 master", "不删除、不推送")
 	key(tea.KeyEnter)
-	key('m')
-	see("选择合并目标", "来源 feature/order")
+	key('M')
+	see("将 feature/order 合并到…", "合并后推送目标分支到其上游")
 	key('/')
 	send(tea.PasteMsg{Content: "dev"})
 	key(tea.KeyEnter)
@@ -242,11 +242,11 @@ func TestTerminalRerunAndBranchConfirmation(t *testing.T) {
 		t.Fatal("检查完成前不能执行")
 	}
 	send(preview())
-	see("feature/order → dev", "central/dev", "确认合并并推送")
+	see("将 feature/order 合并到 dev", "central/dev", "确认合并并推送")
 	if key(tea.KeyEnter) != nil || git(t, remote, "rev-parse", "dev") == tip {
 		t.Fatal("回车应取消")
 	}
-	key('m')
+	key('M')
 	key('/')
 	send(tea.PasteMsg{Content: "dev"})
 	key(tea.KeyEnter)
@@ -261,6 +261,34 @@ func TestTerminalRerunAndBranchConfirmation(t *testing.T) {
 		t.Fatal("合并目标错误")
 	}
 	send(reload())
+	key(tea.KeyEscape)
+	// m 只合并不推送：计划与确认键都应说明结果保留在本地
+	key('m')
+	see("将 feature/order 合并到…", "合并后不推送")
+	key('/')
+	send(tea.PasteMsg{Content: "dev"})
+	key(tea.KeyEnter)
+	send(key(tea.KeyEnter)())
+	see("确认合并（不推送）", "合并后不推送")
+	key(tea.KeyEscape)
+	// p 仅推送所选分支
+	key('/')
+	send(tea.PasteMsg{Content: "dev"})
+	key(tea.KeyEnter)
+	push := key('p')
+	if push == nil {
+		t.Fatal(view())
+	}
+	send(push())
+	see("推送 · dev", "已核对的本地提交")
+	pushed := key('y')
+	if pushed == nil {
+		t.Fatal(view())
+	}
+	send(send(pushed())())
+	see("已与上游一致")
+	key(tea.KeyEscape)
+	key(tea.KeyEscape)
 	key(tea.KeyEscape)
 	key('/')
 	send(tea.PasteMsg{Content: "dev"})

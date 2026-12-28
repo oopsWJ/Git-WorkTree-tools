@@ -179,8 +179,12 @@ func (m Model) content() (title string, body []string, info, keys string) {
 		keys = "↑↓  选择   /  搜索   Enter  继续   Esc  返回"
 		title = "选择基础分支 · " + m.name
 		if m.mode == chooseTarget {
-			title = "选择合并目标 · 来源 " + m.candidate.Branch
-			info = "将更新目标、合入来源并推送目标。Enter 先看计划"
+			title = "将 " + m.candidate.Branch + " 合并到…（选择目标分支）"
+			after := "合并后不推送，需要发布时再按 p"
+			if m.syncKind == gitrepo.MergePush {
+				after = "合并后推送目标分支到其上游"
+			}
+			info = "来源的提交进入目标，" + m.candidate.Branch + " 本身不变；" + after + "。Enter 先看计划"
 		}
 		if m.branchQuery != "" || m.typingBranch {
 			info = "搜索  " + m.branchQuery
@@ -268,7 +272,15 @@ func (m Model) content() (title string, body []string, info, keys string) {
 		case confirmSync, confirmUpdate:
 			keys = "y 确认更新   Enter / Esc 取消   ↑↓ 滚动"
 			if m.mode == confirmSync && m.syncPlan.Source != nil {
-				keys = "y 确认合并并推送   Enter / Esc 取消   ↑↓ 滚动"
+				keys = "y 确认合并（不推送）   Enter / Esc 取消   ↑↓ 滚动"
+				info = "合并结果保留在 " + cleanText(m.syncPlan.Target.Branch) + " 本地分支，需要发布时按 p"
+				if m.syncPlan.Kind == gitrepo.MergePush {
+					keys = "y 确认合并并推送   Enter / Esc 取消   ↑↓ 滚动"
+					info = m.style(warning, "将写入远端 "+cleanText(m.syncPlan.Upstream.Remote+" "+m.syncPlan.Upstream.Ref))
+				}
+			}
+			if m.mode == confirmSync && m.syncPlan.Kind == gitrepo.PushOnly {
+				keys = "y 确认推送   Enter / Esc 取消   ↑↓ 滚动"
 				info = m.style(warning, "将写入远端 "+cleanText(m.syncPlan.Upstream.Remote+" "+m.syncPlan.Upstream.Ref))
 			}
 		case preview:
@@ -316,9 +328,9 @@ func (m Model) content() (title string, body []string, info, keys string) {
 		if info == "" {
 			info = "* 当前工作区    + 已暂存   ~ 已修改   ? 未跟踪"
 			if m.entry.Action == "" {
-				info = "u 更新所选（仅快进）  U 更新 master  m 合并并推送  r 刷新本地状态"
+				info = "u 更新所选（仅快进）  m 只合并  M 合并并推送  p 推送  U 更新master  r 刷新本地状态"
 				if m.width < 70 {
-					info = "u 更新所选  m 合并推送  r 刷新本地状态"
+					info = "u 更新  m 合并  M 合并推送  p 推送  r 刷新"
 				}
 			}
 		}

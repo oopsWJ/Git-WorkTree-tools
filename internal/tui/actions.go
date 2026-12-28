@@ -22,14 +22,21 @@ d  删除预检。检查变更、保护、备份和删除 Hook。b 切换保留�
 c  勾选本次要补跑的创建 Hook。只执行选中项，不保存清单。
 u  更新所选工作区。获取其上游并仅快进本地分支，不推送。
 U  固定更新 master 并列出已合入的分支，不清理、不推送。
-m  以所选分支为来源，选择目标，更新目标 → 合并 → 推送目标。
-   有未提交改动、分叉、冲突或推送失败即停止，保留现场供手动处理。
+m  只合并：将所选分支（来源）合并到之后选择的目标分支，不推送。
+   语义同 IDEA 的"将 'X' 合并到 'Y'"：来源的提交进入目标，来源分支保持不变。
+   例：光标停在 feature/order 时按 m 并选择 dev，即把 feature/order 合并到 dev，
+   feature/order 本身不变，dev 保留在本地，需要发布时再按 p 推送。
+M  合并并推送：同 m，但合并成功后把目标分支推送到其上游远端。
+p  仅推送所选分支：获取上游后，本地领先才推送已核对的提交；
+   落后或分叉时停止，不强推。
+   合并、更新、推送遇到无法安全执行的情况（冲突、已暂存未提交、分叉或推送失败）
+   即停止，保留现场供手动处理。
 
 创建与设置
 n  选择基础分支后创建或复用工作区，并执行创建 Hook。
 h  编辑项目的全局 Hook 清单，Enter 保存，影响后续创建和删除。`
 
-func (m *Model) chooseMerge(w gitrepo.Worktree) {
+func (m *Model) chooseMerge(w gitrepo.Worktree, kind string) {
 	if w.Branch == "" || w.Bare || w.Prunable {
 		m.note = "请先选中有效的来源分支"
 		return
@@ -45,6 +52,7 @@ func (m *Model) chooseMerge(w gitrepo.Worktree) {
 		return
 	}
 	m.candidate = w
+	m.syncKind = kind
 	m.branchAt, m.branchQuery, m.typingBranch = 0, "", false
 	m.mode = chooseTarget
 }
@@ -55,17 +63,22 @@ type syncChecked struct {
 	err     error
 }
 
-func (m *Model) prepareSync(target gitrepo.Worktree, source string) tea.Cmd {
+func (m *Model) prepareSync(target gitrepo.Worktree, source, kind string) tea.Cmd {
 	title := "更新所选工作区 · " + target.Branch
-	if source != "" {
-		title = "合并并推送 · " + source + " → " + target.Branch
+	switch kind {
+	case gitrepo.MergeOnly:
+		title = "合并 · 将 " + source + " 合并到 " + target.Branch
+	case gitrepo.MergePush:
+		title = "合并并推送 · 将 " + source + " 合并到 " + target.Branch
+	case gitrepo.PushOnly:
+		title = "推送 · " + target.Branch
 	}
 	m.show(title, "正在检查本地分支、工作区和上游配置，尚未访问远端…")
 	m.mode = checkingSync
 	m.syncRequest++
 	request, repo, ctx, rows, from := m.syncRequest, m.svc.Repo, m.ctx, m.rows, m.candidate
 	return func() tea.Msg {
-		plan, err := repo.Plan(ctx, rows, target, source)
+		plan, err := repo.Plan(ctx, rows, target, source, kind)
 		if err == nil && source != "" && (plan.Source.Path != from.Path || plan.Source.Head != from.Head) {
 			err = errors.New("来源已变化，请刷新列表后重新选择来源")
 		}

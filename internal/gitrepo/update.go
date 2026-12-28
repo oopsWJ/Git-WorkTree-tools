@@ -164,7 +164,7 @@ func (r Repo) advanceMaster(ctx context.Context, tip string) error {
 		// 由 Git 拒绝非快进或在检查后被检出的引用，避免直接改动工作目录。
 		return r.fetch(ctx, ".", tip+":"+master)
 	}
-	if err := r.checkClean(ctx, *target); err != nil {
+	if err := r.checkReady(ctx, *target); err != nil {
 		return err
 	}
 	return mergeCommit(ctx, *target, tip, "")

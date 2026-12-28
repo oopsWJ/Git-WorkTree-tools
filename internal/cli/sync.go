@@ -13,11 +13,13 @@ import (
 
 func syncBranch(ctx context.Context, svc gwt.Service, rows []gitrepo.Worktree, action string, args []string, jsonMode bool, out io.Writer) error {
 	var names []string
-	dry := false
+	dry, noPush := false, false
 	for _, arg := range args {
 		switch {
 		case arg == "--dry-run" && !dry:
 			dry = true
+		case arg == "--no-push" && action == "merge" && !noPush:
+			noPush = true
 		case strings.HasPrefix(arg, "-") || strings.TrimSpace(arg) == "":
 			return fmt.Errorf("无法识别的参数 %q", arg)
 		default:
@@ -25,28 +27,36 @@ func syncBranch(ctx context.Context, svc gwt.Service, rows []gitrepo.Worktree, a
 		}
 	}
 	var target gitrepo.Worktree
-	var source string
+	var source, kind string
 	var err error
-	if action == "merge" {
+	switch action {
+	case "merge":
 		if len(names) != 2 {
-			return fmt.Errorf("用法 gwt merge <来源分支> <目标分支> [--dry-run]")
+			return fmt.Errorf("用法 gwt merge <来源分支> <目标分支> [--dry-run] [--no-push]")
 		}
 		source = names[0]
+		kind = gitrepo.MergePush
+		if noPush {
+			kind = gitrepo.MergeOnly
+		}
 		target, err = gitrepo.CheckedOut(rows, names[1])
-	} else {
+	case "push":
+		if len(names) > 1 {
+			return fmt.Errorf("用法 gwt push [工作区|分支] [--dry-run]")
+		}
+		kind = gitrepo.PushOnly
+		target, err = gitrepo.ResolveUpdate(rows, strings.Join(names, ""))
+	default:
 		if len(names) > 1 {
 			return fmt.Errorf("用法 gwt update [工作区] [--dry-run]")
 		}
-		var name string
-		if len(names) == 1 {
-			name = names[0]
-		}
-		target, err = gitrepo.ResolveUpdate(rows, name)
+		kind = gitrepo.UpdateOnly
+		target, err = gitrepo.ResolveUpdate(rows, strings.Join(names, ""))
 	}
 	if err != nil {
 		return err
 	}
-	p, err := svc.Repo.Plan(ctx, rows, target, source)
+	p, err := svc.Repo.Plan(ctx, rows, target, source, kind)
 	if err != nil {
 		return err
 	}
